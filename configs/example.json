@@ -1,0 +1,9 @@
+{
+  "protected_endpoints": ["http://127.0.0.1:8080"],
+  "llm_endpoints": ["http://127.0.0.1:8080"],
+  "notes": [
+    "protected_endpoints 内的服务只允许只读调用，禁止重启/替换/抢占",
+    "llm_endpoints 用于探测，可为 llama.cpp / ollama / vLLM 等 OpenAI 兼容服务",
+    "embedding 任务要求端点以 --embeddings 启动"
+  ]
+}
