@@ -1,8 +1,15 @@
 # -*- coding: utf-8 -*-
-"""无 GPU、无网络依赖的冒烟测试：python -m pytest tests/ 或直接 python tests/test_smoke.py"""
+"""无 GPU、无网络、无第三方依赖的冒烟测试。
+
+两种跑法收集结果一致（全部走 unittest，不依赖 pytest）：
+
+    python -m unittest discover -s tests -v
+    python tests/test_smoke.py
+"""
 import os
 import subprocess
 import sys
+import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -10,47 +17,46 @@ sys.path.insert(0, ROOT)
 from psmx import bench, detect, router  # noqa: E402
 
 
-def test_detect_structure():
-    d = detect.detect(with_torch=False)
-    assert isinstance(d["cpu"]["logical_cores"], int)
-    assert d["torch"]["ok"] is False
-    assert isinstance(d["nvidia"], dict)
+class TestDetect(unittest.TestCase):
+    def test_structure(self):
+        d = detect.detect(with_torch=False)
+        self.assertIsInstance(d["cpu"]["logical_cores"], int)
+        self.assertIs(d["torch"]["ok"], False)
+        self.assertIsInstance(d["nvidia"], dict)
 
 
-def test_router_rejects_unknown():
-    assert router.route("no_such_task", {})["ok"] is False
+class TestRouter(unittest.TestCase):
+    def test_rejects_unknown(self):
+        self.assertIs(router.route("no_such_task", {})["ok"], False)
+
+    def test_covers_all_profiles(self):
+        d = {"nvidia": {"ok": False}, "torch": {"ok": False}, "llm_endpoints": []}
+        for t in router.TASK_PROFILES:
+            r = router.route(t, d)
+            self.assertIn("device", r)
+            self.assertIn("reason", r)
+
+    def test_single_kernel_goes_cpu(self):
+        r = router.route("single_kernel", {})
+        self.assertEqual(r["device"], "cpu")
+        self.assertTrue(r["ok"])
+
+    def test_protected_endpoint_registered(self):
+        self.assertIn("http://127.0.0.1:8080", router.DEFAULT_POLICY["protected_endpoints"])
 
 
-def test_router_covers_all_profiles():
-    d = {"nvidia": {"ok": False}, "torch": {"ok": False}, "llm_endpoints": []}
-    for t in router.TASK_PROFILES:
-        r = router.route(t, d)
-        assert "device" in r and "reason" in r
+class TestBench(unittest.TestCase):
+    def test_cpu_kernel_runs_or_explains(self):
+        r = bench.cpu_kernel(n_mem=1000, n_query=64)
+        self.assertTrue(r.get("ok") or r.get("skipped"))
 
 
-def test_single_kernel_goes_cpu():
-    r = router.route("single_kernel", {})
-    assert r["device"] == "cpu" and r["ok"]
-
-
-def test_protected_endpoint_registered():
-    assert "http://127.0.0.1:8080" in router.DEFAULT_POLICY["protected_endpoints"]
-
-
-def test_cpu_kernel_runs_or_explains():
-    r = bench.cpu_kernel(n_mem=1000, n_query=64)
-    assert r.get("ok") or r.get("skipped")
-
-
-def test_cli_selftest_passes():
-    p = subprocess.run([sys.executable, os.path.join(ROOT, "psmx.py"), "selftest"],
-                       capture_output=True, text=True)
-    assert p.returncode == 0, p.stdout + p.stderr
+class TestCLI(unittest.TestCase):
+    def test_selftest_passes(self):
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "psmx.py"), "selftest"],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
 if __name__ == "__main__":
-    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    for fn in fns:
-        fn()
-        print(f"PASS {fn.__name__}")
-    print(f"\n{len(fns)} passed")
+    unittest.main(verbosity=2)
