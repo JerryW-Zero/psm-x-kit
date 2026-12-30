@@ -4,7 +4,7 @@
 策略层只决定"用哪种方式说"，不生成文字 —— 生成仍交给 llama.cpp / Qwen。
 先规则先验，再按用户反馈做计数更新；显式不做强化学习（R27）。
 
-防塔缩：任何策略概率被夹在 [floor, cap]，连续正反馈也不会让分布退化成单选。
+防塌缩：任何策略概率被夹在 [floor, cap]，连续正反馈也不会让分布退化成单选。
 """
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ class StrategyPicker(object):
                      for k in base}
         else:
             mixed = dict(base)
-        # 夹取并重归一（防塔缩）
+        # 夹取并重归一（防塌缩）
         clipped = {k: min(self.cap, max(self.floor, v)) for k, v in mixed.items()}
         return _normalize(clipped)
 

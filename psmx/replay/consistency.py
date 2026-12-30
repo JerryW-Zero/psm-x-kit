@@ -84,7 +84,7 @@ def analyse(pairs, w=None, high_loss=None, support_min=0.5, k=3):
         p0 = _sig(_dot(w, x))
         losses_all.append(-(y * math.log(max(p0, 1e-9)) + (1 - y) * math.log(max(1 - p0, 1e-9))))
     if high_loss is None:
-        # 没有绕对阈值时用分位数：取损失最高的四分之一当"高损失"
+        # 没有绝对阈值时用分位数：取损失最高的四分之一当"高损失"
         ordered = sorted(losses_all)
         high_loss = ordered[min(len(ordered) - 1, int(0.75 * len(ordered)))]
 

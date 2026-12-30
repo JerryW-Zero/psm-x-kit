@@ -77,7 +77,7 @@ class MarkerLearner(object):
             body = rng.choices(bodies, weights=bw, k=1)[0]
         else:
             body = "行吧"
-        return TEMPLATES.get(strategy, "%s") % body
+        return TEMPLATES.get(strategy, "%s") % (body + mark)
 
 
 def _select_uniform(records, n, rng):
