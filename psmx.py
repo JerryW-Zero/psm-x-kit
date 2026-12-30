@@ -7,7 +7,10 @@
     python psmx.py route [--task X]     # 按能力路由设备
     python psmx.py selftest             # 无硬件也能跑的自检
     python psmx.py sched                # 异构调度层：设备清单 + 准入计划
-    python psmx.py bench --what parallel # D 项：调度后总吞吐（串行 vs 并行）
+    python psmx.py bench --what parallel # D 项：调度后总吞吏（串行 vs 并行）
+    python psmx.py lab                  # v2.0：A/B/C 三臂离线对照实验（合成数据）
+    python psmx.py replay --demo        # v2.0：样本价值评分与四级分流
+    python psmx.py style --demo         # v2.0：语域判定、四段表征、策略选择
 
 零第三方依赖即可运行；装有 torch / numpy 时自动启用对应基准。
 """
@@ -115,6 +118,93 @@ def cmd_sched(a):
     return 0
 
 
+def cmd_lab(a):
+    """离线对照实验：A 单池 / B 多通道 / C 多通道+价值回放。只在合成数据上跑。"""
+    from psmx.lab import experiment
+    res = experiment.run(seed=a.seed, n_train=a.n_train)
+    if a.json:
+        _dump(res, a.out)
+        return 0
+    print("== 合成人格对照实验（seed=%d, 训练池 %d, 评测 %d 条）==" %
+          (res["seed"], res["n_train"], res["eval_items"]))
+    print("%-20s %8s %8s %8s %8s %8s" % ("arm", "fit", "leak", "jsd", "dup", "distinct2"))
+    for name, r in res["arms"].items():
+        print("%-20s %8.3f %8.3f %8.3f %8.3f %8.3f" % (
+            name, r["register_fit"], r["leakage"], r["jsd"],
+            r["repetition"]["dup_ratio"], r["repetition"]["distinct2"]))
+    rt = res["retrieval"]
+    print("\n检索 top-1 命中聊天来源：混池 %.3f → 三通道 %.3f（%d 条查询）"
+          % (rt["pooled_top1_chat"], rt["channel_top1_chat"], rt["n_queries"]))
+    print("\n评分离散度：%s" % res["score_stats"])
+    print("注意：以上全部来自合成数据，不能当成真实聊天上的结论。")
+    return 0
+
+
+def cmd_replay(a):
+    """用合成样本演示七项指标、P_i 打分与四级分流。"""
+    from psmx.lab import synth
+    from psmx import replay
+    data = synth.make(seed=a.seed)
+    corpus = replay.CorpusStats()
+    rows = []
+    for r in data["records"][:a.limit]:
+        s = replay.Sample(r["text"], author=r.get("author", "self"), source=r["source"],
+                          session=r["session"], contact=r.get("contact"),
+                          scene=r.get("scene", "wechat_daily"), register=r.get("register"),
+                          has_quote=r.get("has_quote", False),
+                          quoted_author=r.get("quoted_author"),
+                          corrected=r.get("corrected", False), draft=r.get("draft"))
+        res = replay.evaluate(s, corpus=corpus)
+        rows.append(res)
+        corpus.observe(r["text"])
+    if a.json:
+        _dump(rows, a.out)
+        return 0
+    print("%-8s %6s %-28s %s" % ("level", "P_i", "flags", "text"))
+    for r in rows:
+        print("%-8s %6.3f %-28s %s" % (r["level"], r["score"],
+                                       ",".join(r["features"]["flags"]) or "-",
+                                       r["text"][:24]))
+    s = replay.ReplaySampler([dict(r, corrected=r["corrected"]) for r in rows])
+    print("\n池统计：%s" % s.stats())
+    return 0
+
+
+def cmd_style(a):
+    """演示语域判定、四段表征与策略分布（不需要任何模型）。"""
+    from psmx.lab import synth
+    from psmx import pipeline
+    p = pipeline.Pipeline()
+    data = synth.make(seed=a.seed)
+    for r in data["records"][:a.limit]:
+        p.ingest(r["text"], source=r["source"], author=r.get("author", "self"),
+                 session=r["session"], contact=r.get("contact"),
+                 scene=r.get("scene", "wechat_daily"), corrected=r.get("corrected", False),
+                 draft=r.get("draft"))
+    if a.json:
+        _dump({"report": p.report(),
+               "decompose": p.profile.decompose("阿哲", "wechat_daily", "colloquial"),
+               "strategies": p.picker.distribution("wechat_daily", "colloquial")}, a.out)
+        return 0
+    rep = p.report()
+    print("== 入库情况 ==")
+    print("接收 %d 条，身份拒收 %d 条，分级 %s" %
+          (rep["ingested"], rep["rejected_identity"], rep["levels"]))
+    print("通道：%s" % rep["channels"])
+    print("\n== 表征分解（阿哲 / wechat_daily / colloquial）==")
+    print(p.profile.decompose("阿哲", "wechat_daily", "colloquial"))
+    print("\n== 策略分布（微信日常 + 口语）==")
+    dist = p.picker.distribution("wechat_daily", "colloquial")
+    for k, v in sorted(dist.items(), key=lambda kv: -kv[1]):
+        print("  %-12s %.3f %s" % (k, v, "#" * int(v * 40)))
+    print("\n== 检索（微信日常）==")
+    res = p.retrieve("打球", scene="wechat_daily", top_k=3)
+    for h in res["hits"]:
+        print("  %-6s %-6s %.3f via=%s %s" % (h["channel"], h["doc_id"], h["score"],
+                                              h["via"], h["snippet"][:28]))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="psmx", description="PSM-X 个人表达模型 · 硬件与基准工具")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -145,6 +235,27 @@ def main(argv=None):
     p = sub.add_parser("selftest", help="无硬件自检")
     p.add_argument("--out")
     p.set_defaults(func=cmd_selftest)
+
+    p = sub.add_parser("lab", help="v2.0 离线对照实验（合成数据）")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--n-train", type=int, default=90)
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_lab)
+
+    p = sub.add_parser("replay", help="v2.0 样本价值评分与四级分流")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--limit", type=int, default=12)
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_replay)
+
+    p = sub.add_parser("style", help="v2.0 语域/表征/策略演示")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--limit", type=int, default=60)
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_style)
 
     a = ap.parse_args(argv)
     return a.func(a) or 0
